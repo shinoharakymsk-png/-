@@ -5,10 +5,13 @@ dist-ssr
 *.local
 
 # local database / runtime data
-data/*.sqlite
-data/*.sqlite-*
+data/*.sqlite*
+data/uploads/
 logs/
 *.log
+.env
+.env.*
+!.env.example
 
 # editor / OS
 .vscode/*

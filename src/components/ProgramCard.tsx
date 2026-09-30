@@ -19,11 +19,12 @@ export function ProgramCard({ program, mode, feedback, onVote, onOpen, onTag }: 
   const playable = program.media[0]
   return (
     <article className="program-card">
-      <button type="button" className={`program-art art-${program.coverTheme}`} onClick={() => onOpen(program)} aria-label={`${program.title}の詳細`}>
+      <button type="button" className={`program-art art-${program.coverTheme} ${program.thumbnailUrl ? 'has-thumbnail' : ''}`} onClick={() => onOpen(program)} aria-label={`${program.title}の詳細`}>
+        {program.thumbnailUrl && <img className="program-thumbnail" src={program.thumbnailUrl} alt="" loading="lazy" />}
         <span className="art-topline"><span>{mediumIcon[program.medium]} {mediumLabel[program.medium]}</span><span className="art-live"><i /> ON AIR</span></span>
-        <span className="art-emoji" aria-hidden="true">{program.medium === 'tv' ? '📡' : program.medium === 'radio' ? '🎙️' : '✨'}</span>
+        {!program.thumbnailUrl && <span className="art-emoji" aria-hidden="true">{program.medium === 'tv' ? '📡' : program.medium === 'radio' ? '🎙️' : '✨'}</span>}
         <span className="art-caption"><small>{program.category.name}</small><strong>{program.platform}</strong></span>
-        <span className="art-spark art-spark-one" aria-hidden="true">✦</span><span className="art-spark art-spark-two" aria-hidden="true">✳</span>
+        {!program.thumbnailUrl && <><span className="art-spark art-spark-one" aria-hidden="true">✦</span><span className="art-spark art-spark-two" aria-hidden="true">✳</span></>}
       </button>
       <div className="program-card-body">
         <div className="card-eyebrow-row"><span className={`medium-badge ${mediumClass[program.medium]}`}>{mediumIcon[program.medium]} {mediumLabel[program.medium]}</span><span className="card-category">{program.category.name}</span></div>

@@ -1,6 +1,8 @@
 export type Medium = 'tv' | 'radio' | 'stream'
-export type MediaKind = 'video' | 'audio'
+export type MediaKind = 'video' | 'audio' | 'image'
+export type UploadKind = 'thumbnail' | 'media'
 export type AppMode = 'dream' | 'real'
+export type RankingKind = 'overall' | 'trending' | 'today' | 'week' | 'month' | 'newest'
 
 export interface Category {
   id: string
@@ -30,6 +32,7 @@ export interface Program {
   category: Category
   producerName: string
   coverTheme: string
+  thumbnailUrl?: string | null
   tags: string[]
   totalVotes: number
   createdAt: string
@@ -44,9 +47,8 @@ export interface ProgramDraft {
   categoryId: string
   producerName: string
   tags: string[]
-  mediaKind?: MediaKind
-  mediaUrl?: string
-  mediaTitle?: string
+  thumbnailUrl?: string
+  media?: Array<Pick<MediaAsset, 'kind' | 'title' | 'url'>>
 }
 
 export interface RankingRow {
@@ -57,7 +59,22 @@ export interface RankingRow {
 export interface Rankings {
   overall: RankingRow[]
   trending: RankingRow[]
+  today: RankingRow[]
+  week: RankingRow[]
+  month: RankingRow[]
+  newest: RankingRow[]
   windowMinutes: number
+}
+
+export interface AuthUser {
+  id: string
+  producerName: string
+}
+
+export interface UploadResult {
+  url: string
+  fileName: string
+  contentType: string
 }
 
 export interface Meta {

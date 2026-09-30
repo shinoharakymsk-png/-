@@ -1,31 +1,43 @@
 # プランバ（PLAN-BA）
 
-架空のテレビ・ラジオ・ネット配信番組の企画を投稿・共有し、実写化したメディアも楽しむエンタメアプリです。投稿者は「プロデューサー」、閲覧・応援する人は「視聴者」。
+架空のテレビ・ラジオ・ネット配信番組の企画を投稿・共有し、実写化した動画・音声・画像も楽しむエンタメアプリです。投稿者は「プロデューサー」、閲覧・応援する人は「視聴者」です。
 
-## 起動
+## ローカル起動
 
 ```bash
 pnpm install
 pnpm dev
 ```
 
-- Web: http://localhost:5173
-- API: http://localhost:3001/api/health
-- ローカルSQLite: `data/planba.sqlite`（初回起動時に自動生成、Git管理外）
-- 1回のオンエアクリックを1票として保存し、アカウント単位の回数制限はありません。
+- Web: <http://localhost:5173>
+- API: <http://localhost:3001/api/health>
+- ローカルDB: `data/planba.sqlite`（自動生成・Git管理外）
+- ローカルアップロード: `data/uploads/`（自動生成・Git管理外）
+- ローカル開発ではSQLiteを使います。`DATABASE_URL`を設定した場合はNeon PostgreSQLを使います。
 
-## 実装済み機能
+## 機能
 
-- 最下部の妄想／実写モード切替（妄想が初期表示）
-- テレビ／ラジオ／ネット配信の必須選択付き企画投稿
-- カテゴリー、自由入力タグ、キーワードの独立探索（同時クロス検索なし）
-- 動画／音声の実写カードとプレイヤー
-- 無制限オンエア投票、即時ポイント表示、番組風テロップ演出
-- 総合ランキングと時間窓（15分／1時間／6時間）急上昇ランキング
+- ヘッドメニュー：検索、すべて、ランキング、カテゴリー、その他、任意ログイン、企画投稿。
+- ページ末尾の妄想／実写モード切替。妄想モードが初期表示です。
+- テレビ／ラジオ／ネット配信から1つ選ぶ企画投稿、自由タグ、カテゴリー追加。
+- 任意サムネイル画像と、最大6件の画像・動画・音声アップロード。
+- テレビ＝動画、ラジオ＝音声、ネット配信＝動画または音声。画像は全種別に追加できます。
+- カテゴリー、タグ、キーワードは互いに解除される独立探索です。
+- 1クリック=1ポイントの無制限オンエア投票、楽観更新、番組風テロップ。
+- 総合・急上昇・本日・週間・月間・新着の6ランキング。
+- 表示名とパスワードだけの任意アカウント。閲覧・投稿・投票はログイン不要。
 
-## 技術・DB
+## 公開候補（無料枠）
 
-React + TypeScript + Vite / Express + SQLite (`better-sqlite3`)。DBスキーマは[`db/schema.sql`](db/schema.sql)、アーキテクチャ・API・運営リスクは[`docs/architecture.md`](docs/architecture.md)。
+Vercel + Neon Free + Vercel Blob Freeの構成を用意しています。Vercel Functionのファイルシステムは永続化されないため、本番APIはNeon、公開メディアはBlobを使います。公開前にVercelでプロジェクト、Postgres接続、Blobストアを用意し、`DATABASE_URL`と`BLOB_READ_WRITE_TOKEN`を安全に環境変数へ接続してください。Google Workspaceは使用しません。
+
+**無料枠は容量・実行量・転送量に上限があります。** Hobbyの利用条件、料金、各サービスの無料枠は変更されるため公開時に公式ページを確認してください。本実装では有料化・支払いを行いません。上限を超えても無料で無期限に運営できる保証はありません。詳細は[`docs/production-research.md`](docs/production-research.md)と[`docs/architecture.md`](docs/architecture.md)を参照してください。
+
+## データ設計
+
+- SQLite: [`db/schema.sql`](db/schema.sql)
+- PostgreSQL: [`db/schema.postgres.sql`](db/schema.postgres.sql)
+- アーキテクチャ・API・運営制約: [`docs/architecture.md`](docs/architecture.md)
 
 ## 主なAPI
 
@@ -33,19 +45,16 @@ React + TypeScript + Vite / Express + SQLite (`better-sqlite3`)。DBスキーマ
 |---|---|---|
 | GET | `/api/health` | ヘルスチェック |
 | GET | `/api/meta` | カテゴリー・タグ |
-| GET | `/api/programs?mode=dream\|real` | 企画／実写フィード |
+| GET | `/api/programs?mode=dream\|real` | 企画・実写フィード |
 | POST | `/api/programs` | 企画投稿 |
-| POST | `/api/programs/:id/votes` | 1回=1ポイントの投票 |
-| GET | `/api/rankings?windowMinutes=15\|60\|360` | 総合・急上昇ランキング |
+| POST | `/api/categories` | カテゴリー追加 |
+| POST | `/api/programs/:id/votes` | 1回=1ポイント、回数制限なし |
+| GET | `/api/rankings?windowMinutes=15\|60\|360\|1440` | 6種類のランキング |
+| GET/POST | `/api/auth/*` | 任意ログイン |
 
-## アーキテクチャの選択肢
+## ファイルサイズと注意
 
-| 方式 | Tradeoff | コスト／難度 |
-|---|---|---|
-| ローカルSQLite（現在の選択） | 手早く動き、1台で永続化。公開・複数台運用には別のDB／同期が必要。 | 開発追加費用なし／低〜中 |
-| Managed MySQL（初回選択のカードでリソース利用不可） | 管理Previewと共有DBを利用できる設計だが、カードが復旧するまで利用保留。 | サービス条件次第／低〜中 |
-| Supabase / Firebase | Auth・Realtimeや外部運用へ拡張しやすいが、アカウント・設定・従量コストが発生。 | 無料枠／従量枠に依存／中 |
-
-## 注意事項
-
-このプロトタイプはローカル利用を想定し、ログイン、ボット対策、投票レート制限を実装していません。公開前に、投票の濫用・SQLiteの単一ホスト制約・DBバックアップ・ユーザー投稿メディアの権利を見直してください。検索・ランキングの基準は初期デモ用であり、実運営時に確定してください。
+- サムネイル5MB、実写画像10MB、動画・音声100MBまで。企画あたり最大6件。
+- 本番アップロードは公開Blobストアに保存され、誰でもファイルURLで再生できる場合があります。
+- ご自身が投稿・公開する権利を持つファイルのみアップロードしてください。
+- パスワード再設定、投稿削除・通報・モデレーション機能は未実装です。公開後に不適切投稿へ対応するには運営ルールと管理機能の追加が必要です。

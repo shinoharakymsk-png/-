@@ -1,58 +1,80 @@
-# PLAN-BA アーキテクチャとDB設計
+# PLAN-BA システムアーキテクチャとDB設計
 
-## この実装の構成
+## 1. 構成
 
-| 層 | 採用 | 役割 |
-|---|---|---|
-| UI | React 19 + TypeScript + Vite | 妄想／実写モード、検索、企画投稿、メディア再生、投票演出 |
-| API | Express 5 + JSON REST | 企画・メディア・ランキングの読取、企画投稿、オンエア投票 |
-| DB | SQLite + better-sqlite3 | ローカル開発用の永続DB。`data/planba.sqlite`（Git管理対象外） |
-| 投票記録 | `vote_events` | クリックごとに1イベントをトランザクションで記録。利用者あたりの回数上限なし |
-| 集計 | `programs.total_votes` + `vote_events` 時間範囲集計 | 総合ランキングと直近15分／1時間／6時間の急上昇を分離 |
+| 層 | 開発 | 公開候補 | 役割 |
+|---|---|---|---|
+| UI | React + TypeScript + Vite | Vercel静的配信 | 妄想／実写モード、検索、投稿、投票演出、ランキング |
+| API | Express 5 / JSON REST | Vercel Node Function (`api/[...path].ts`) | 投稿・カテゴリ・メディア・ランキング・任意アカウント |
+| DB | SQLite + `better-sqlite3` | Neon PostgreSQL (`DATABASE_URL`) | 企画、カテゴリー、タグ、メディア参照、投票イベント、アカウントとセッション |
+| ファイル | `data/uploads/` | Vercel Blob（public） | ブラウザーから署名トークン経由で直接アップロード |
+| 認証 | same-origin HttpOnly cookie | same-origin Secure cookie | 表示名＋パスワードの任意アカウント。閲覧・投票・投稿はログイン不要 |
 
 ```text
-React UI ── same-origin /api ── Express API ── SQLite
-  ├─ dream feed / real media
-  ├─ independent query OR category OR tag
-  ├─ optimistic on-air vote + live ticker
-  └─ total / trending ranking
+Vite SPA ── same-origin /api/* ── Express ── SQLite (local) / Neon Postgres (Vercel)
+    │                                  ├─ category / independent filters
+    │                                  ├─ 6 ranking windows / unlimited vote events
+    └─ Blob client upload ── signed token endpoint ── public Vercel Blob
 ```
 
-開発時はViteが`/api`をローカルAPIへプロキシする。`pnpm dev`でUI（5173）とAPI（3001）を起動。ローカル保存DBはリポジトリへcommitしない。
+Vercelへコードを接続しただけでは永続DBとBlobストアは作られません。`DATABASE_URL` と Blob の `BLOB_READ_WRITE_TOKEN` を本番環境に安全に接続するまで、アプリを永続公開できません。Vercel FunctionのローカルファイルやSQLiteは本番保存に使いません。
 
-## データモデル
+## 2. データベース
 
-- `categories(id, name, sort_order)`：カテゴリー辞書。
-- `programs(id, title, description, medium, platform, category_id, producer_name, cover_theme, total_votes, created_at, updated_at)`：企画本体。`medium`は`tv` / `radio` / `stream`のいずれか。
-- `tags(id, name, normalized_name)`：自由タグ。正規化名を一意にして重複を抑制。
-- `program_tags(program_id, tag_id)`：企画とタグの多対多。
-- `media_assets(id, program_id, kind, title, url, attribution, created_at)`：実写モードの動画／音声。テレビは動画、ラジオは音声、ネット配信はどちらも許容。
-- `vote_events(id, program_id, media_asset_id, created_at)`：クリック1回を1行として保存。誰でも何回でも投票でき、ユーザー別回数制限は設けない。
+PostgreSQL本番定義は[`db/schema.postgres.sql`](../db/schema.postgres.sql)、ローカルSQLite定義は[`db/schema.sql`](../db/schema.sql)。既存SQLiteは起動時に `thumbnail_url` と画像メディアの対応を追加し、既存投票と企画を保持します。
 
-`programs.total_votes`は投票イベントのトランザクション内でインクリメントし、一覧の高速表示に利用。急上昇は`vote_events.created_at`を時間窓で集計する。カテゴリー・タグ・キーワードはAPIでも同時指定を拒否し、個別探索として維持する。
+| テーブル | 役割 |
+|---|---|
+| `categories` | 追加できるカテゴリー辞書と表示順 |
+| `programs` | 番組企画、必須メディア種別、任意サムネイル参照、累計視聴率 |
+| `tags` | 自由入力タグと正規化名 |
+| `program_tags` | 企画とタグの多対多 |
+| `media_assets` | 実写モードで表示する画像・動画・音声の公開URLと種類 |
+| `vote_events` | 1クリック=1行の投票イベント。認証ユーザーによる投票上限なし |
+| `users` | 一意な正規化表示名、公開表示名、scryptパスワードハッシュ |
+| `sessions` | SHA-256でハッシュ化したHttpOnlyセッションcookie、期限 |
+| `app_meta` | 初回デモデータ投入のマーカー |
 
-## API
+`programs.total_votes`はイベントの保存と同一トランザクション内で加算。ランキングは総合・急上昇（選択した15分/1時間/6時間/24時間）・本日（直近24時間）・週間（7日）・月間（30日）・新着。SQLiteとPostgreSQLで同じREST JSON shapeを返します。
 
-- `GET /api/health`
-- `GET /api/meta`：カテゴリー／利用タグ
-- `GET /api/programs?mode=dream|real`：一覧（realはメディア付きに限定）
-- `GET /api/programs?category=<id>` **または** `?tag=<tag>` **または** `?q=<keyword>`：探索は一種類のみ
-- `GET /api/programs/:id`
-- `POST /api/programs`：メディア種別を必須で保存。メディアURL追加時はテレビ＝動画、ラジオ＝音声、ネット配信＝動画／音声を検証。
-- `POST /api/programs/:id/votes`：無制限投票。1リクエスト=1ポイント。
-- `GET /api/rankings?windowMinutes=15|60|360`
+カテゴリー／タグ／キーワードはUI上で互いの選択を解除する独立探索です。UIでは複数種類を一度に重ねません。
 
-## アーキテクチャ候補
+## 3. メディア投稿・公開範囲
 
-| 選択肢 | トレードオフ | コスト | セットアップ難度 |
-|---|---|---|---|
-| **ローカル実装（選択済み）**：Vite + Express + SQLite | すぐに動作し、ローカルでDB永続化。単一ホスト向け。複数サーバーでの投票合算、認証、常時公開は別途必要。 | 実装時は追加クラウド費用なし。公開・運用時はホスティング／DB費用が別途発生。 | 低〜中 |
-| Manus管理のWeb + Managed MySQL（初回選択後、カードで利用不可） | 共有DBや管理Previewへ接続可能だが、今回の選択カードで`リソースを利用できません`となり利用を保留。 | 利用プラン・公開先に依存。 | 低〜中（初期化カード復旧が必要） |
-| Supabase（Postgres / Realtime / Auth） | リアルタイム配信・Authを追加しやすい。外部アカウント／設定と移行が必要。 | free枠／従量枠の上限確認が必要。 | 中 |
-| Firebase / Firestore | リアルタイム更新やモバイル連携が容易。NoSQL設計・ルール・ベンダー依存が生じる。 | 利用量に応じた従量課金。 | 中 |
+- サムネイル画像：任意、画像形式のみ、最大5MB。
+- 実写メディア：任意、最大6ファイル。画像は10MB、動画／音声は各100MBまで。
+- テレビ企画は動画、ラジオ企画は音声、ネット配信は動画または音声。いずれにも画像を追加できます。
+- 開発時はmultipartで`data/uploads/`へ保存。本番はVercel Blobの署名付きクライアントアップロードを使用し、大容量ファイルをFunctionへ中継しません。
+- Blobをpublicアクセスで使うとURLを知る人が再生できます。公開してよい内容と利用権のあるファイルだけを投稿してください。
 
-## 運営上の注意
+## 4. アカウントと投票
 
-「投票制限なし」はアプリ利用者に対する回数制限を意味する。本プロトタイプではログインも濫用防止レート制限も設定していないため、公開運用時は不正投票、コスト膨張、イベントテーブル増大、単一ホストSQLiteの同時書込限界を監視する。対策を入れる場合も、通常の視聴者に上限を設けず、ボット検知・重複障害処理・集計バッチ化などを別途検討する。
+登録にメールアドレスは不要。3〜24文字の表示名と10文字以上のパスワードで、任意に登録・ログインできます。パスワードはscryptでハッシュ化し、生パスワードは保存しません。パスワード再設定・アカウント削除・投稿者認証済み表示は未実装です。
 
-初期実写メディアはプロトタイプ用。音声ジングルは生成音、動画はW3SchoolsのHTML demo video URLを参照する。ユーザー投稿メディアは自身の権利・利用許諾を確認して登録すること。
+ログインは企画投稿者名の利便性のための任意機能です。閲覧・投稿・オンエア投票にログインを要求せず、1回のクリックにつき1ポイントを加算します。従って、無制限投票は維持されますが、スパム防止・ボット検知は含みません。
+
+## 5. API
+
+| Method | Path | 内容 |
+|---|---|---|
+| GET | `/api/health` | 接続確認 |
+| GET | `/api/meta` | カテゴリー・人気タグ |
+| GET | `/api/programs?mode=dream\|real` | 企画一覧、`real`はメディア付きを返す |
+| GET | `/api/programs/:id` | 企画詳細 |
+| POST | `/api/programs` | メディア種別必須の企画登録。投稿者アップロード済みURLのみ受理 |
+| POST | `/api/categories` | カテゴリー追加 |
+| POST | `/api/uploads` | 開発環境のみのローカルアップロード |
+| POST | `/api/blob-upload` | 本番用Blob署名アップロード |
+| POST | `/api/programs/:id/votes` | 1クリック=1無制限ポイント |
+| GET | `/api/rankings?windowMinutes=15\|60\|360\|1440` | 6種類のランキング |
+| GET | `/api/auth/me` | 現在のセッション |
+| POST | `/api/auth/register`, `/api/auth/login`, `/api/auth/logout` | 任意アカウント操作 |
+
+## 6. 無料運営方針と限界
+
+- 選択中のVercelチームはHobby。確認時点の公式情報ではHobbyは個人の非商用利用向け。無料枠上限を超えるとサービス停止があり得ます。商用利用の条件に合うか、公開前に公式条件を再確認します。
+- Neon FreeとVercel Blob Freeは初期費用ゼロの候補。ただし保存量・実行時間・転送・操作回数に上限があり、無期限・無制限の運営を保証しません。無料枠を超えた場合に自動で有料化せず、利用停止またはサイトの一部機能停止を選びます。
+- 課金の有効化、カード入力、有料プラン移行は行いません。無料枠内に留めるには、アプリ運営者側で公開内容・悪用・容量・運営条件を時々確認する必要があり、「何もしなくても完全に無期限運営」は無料公開サービスでは保証できません。
+- 無制限投票は無料DBのイベント保存量を増やします。負荷・濫用が無料枠を脅かす場合、投票は維持したまま集計最適化や公開ルール見直しが必要です。
+
+費用枠やアカウント条件の出典は[`docs/production-research.md`](production-research.md)。
